@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>健身紀錄</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="在手機上記錄重量訓練，資料只存在自己的裝置。">
+<meta name="theme-color" content="#1b1b1b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="健身紀錄">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <h1>健身紀錄</h1>
+  <p>紀錄只存在這個瀏覽器。</p>
+  <nav id="jump" aria-label="直接看某個功能"></nav>
+</aside>
+<svg id="defs" width="0" height="0" aria-hidden="true" style="position:absolute"></svg>
+<div id="phone">
+  <main id="app"></main>
+  <div id="sheet"></div>
+  <div id="toast" role="status"></div>
+</div>
+<script src="web.js"></script>
+<script src="data.js"></script>
+<script src="body.js"></script>
+<script src="fx.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
