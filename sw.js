@@ -1,6 +1,6 @@
 // 離線快取。每次發布都會換版本，整組檔案一起更新，不會新舊混用。
 // 這裡只管程式檔案。訓練紀錄在 localStorage，更新不會動到。
-const VERSION = 'a02c603aed9d';
+const VERSION = '74f29c06a5ce';
 const FILES = ["./", "data.js", "body.js", "fx.js", "app.js", "style.css", "web.js", "manifest.webmanifest", "apple-touch-icon.png", "icon-192.png", "icon-512.png"];
 const PREFIX = 'gymlog-app-', CACHE = PREFIX + VERSION;
 

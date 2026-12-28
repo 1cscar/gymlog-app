@@ -455,16 +455,19 @@ const hQueue = (k, v) => { if (!hOn()) return; hk.q[k] = v; keepHk(); hSoon(); }
 const hWo = (h, del) => { if (h && (del ? h.hk || hk.q['w:' + h.id] : hk.wo)) hQueue('w:' + h.id, del ? 'del' : 'save'); };
 const hWt = (day, del) => { if (del || hk.wt) hQueue('b:' + day, del ? 'del' : 'save'); };
 async function hWrite() {
+  hk.w = (await hAsk('status')).write || null;
   for (const [k, v] of Object.entries(hk.q)) {
-    const id = k.slice(2), w = k[0] === 'w', x = w ? S.hist.find(h => h.id === id) : S.bwl.find(b => b.day === id && !b.hk);
+    const id = k.slice(2), w = k[0] === 'w'; if (hNo(w ? 'workout' : 'weight')) continue;   // kept, and written once writing is allowed
+    const x = w ? S.hist.find(h => h.id === id) : S.bwl.find(b => b.day === id && !b.hk);
     try {
       if (v === 'del') await hAsk(w ? 'deleteWorkout' : 'deleteWeight', w ? { id } : { day: id });
-      else if (x && w) { await hAsk('saveWorkout', { id, name: x.name, start: x.at, end: Math.min(Date.now(), x.at + x.min * 6e4), kind: hKind(x), kcal: hk.kc ? hKcal(x) : null }); x.hk = 1; }
+      else if (x && w) { await hAsk('saveWorkout', { id, name: x.name, start: x.at, end: Math.min(Date.now(), x.at + x.min * 6e4), kind: hKind(x), kcal: hk.kc && !hNo('energy') ? hKcal(x) : null }); x.hk = 1; }
       else if (x) await hAsk('saveWeight', { day: id, at: x.at, kg: toKg(x) });
-    } catch (e) { if (e.message === 'denied' && hk.q[k] === v) delete hk.q[k]; throw e; }
+    } catch (e) { if (e.message === 'denied') continue; throw e; }
     if (hk.q[k] === v) delete hk.q[k];
   }
 }
+const hNo = k => ['no', 'denied'].includes(hk.w?.[k]);   // iOS tells an app about refused writing, but not about refused reading
 async function hRead() {
   const r = await hAsk('weights', { from: hk.at ? hk.at - 14 * 864e5 : +daysAgo(365) }), had = JSON.stringify(S.bwl);
   for (const x of r.list || []) { if (!(x.kg > 0) || hk.no.includes(x.day)) continue; const i = S.bwl.findIndex(b => b.day === x.day), v = { at: x.at, day: x.day, v: Math.round(x.kg * 10) / 10, u: 'kg', hk: 1 }; if (i < 0) S.bwl.push(v); else if (S.bwl[i].hk) S.bwl[i] = v; }
@@ -499,6 +502,7 @@ P.conn = () => {
   if (!hk.on) return page('Apple 健康和 Apple Watch', card('尚未連接', `${hk.bad ? `<p style="margin-top:10px;color:var(--orange)">${hk.bad}</p>${hk.bad === HERR.no_entitlement ? p('重新簽章時，健康權限可能被拿掉。訓練紀錄和其他功能都能照常使用。要用健康功能，可以改用保留健康權限的方式安裝。') : ''}` : ''}${btn('hon', hk.busy ? '連接中…' : hk.bad ? '再試一次' : '連接 Apple 健康', 'pill w full', `style="margin-top:14px"${hk.busy ? ' disabled' : ''}`)}`) + what + watch);
   return page('Apple 健康和 Apple Watch', card('已連接', `${p(hk.at ? `上次同步：${when(hk.at)}` : '還沒有同步')}${hk.bad ? `<p class="sub" style="color:var(--orange)">${hk.bad}</p>` : ''}${wait ? `<p class="sub">還有 ${wait} 筆等著寫入</p>` : ''}${btn('hsync', hk.busy ? '同步中…' : '立即同步', 'pill full', `style="margin-top:14px"${hk.busy ? ' disabled' : ''}`)}`)
     + (hk.at && !hk.n ? `<div class="ban"><b>沒有讀到體重</b><p class="sub">可能還沒有體重資料，也可能沒有允許讀取。iOS 不會告訴 App 是哪一種。可以到 iPhone「設定」的「健康」，在資料取用權限裡檢查這個 App。</p></div>` : '')
+    + (no => no.length ? `<div class="ban"><b>沒有寫入權限</b><p class="sub">${no.join('、')}不會寫進 Apple 健康。可以到 iPhone「設定」的「健康」，在資料取用權限裡打開，等待中的紀錄會自動補寫。</p></div>` : '')([['workout', 'wo', '訓練'], ['weight', 'wt', '體重'], ['energy', 'kc', '估計熱量']].filter(([k, f]) => hk[f] && hNo(k)).map(x => x[2]))
     + `<p class="lab">寫入 Apple 健康</p>${list(htog('wo', '完成的訓練') + htog('wt', '輸入的體重') + htog('kc', '估計熱量', '會計入活動熱量'))}<p class="sub note">熱量是用時間、體重和用力程度估算的。訓練時戴著 Apple Watch，手錶已經會記錄熱量，建議不要開。只有連接之後的新紀錄會寫入。</p>${btn('hoff', '停止連接', 'txt full', 'style="color:var(--red)"')}` + watch);
 };
 const EQ = () => [...new Set(Object.values(EXERCISES).map(e => e[1]))];
@@ -689,10 +693,11 @@ function render() {
 }
 // A typed field re-renders after the tap that closed it, so that tap is not lost.
 let pend, down = false; const later = () => { clearTimeout(pend); pend = setTimeout(() => down ? later() : render(), 40); };
-let tt; const toast = m => { toastEl.classList.remove('act'); toastEl.textContent = m; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toastEl.classList.remove('on'), 2400); };
+let tt; const toast = m => { toastEl.classList.remove('act'); toastEl.textContent = m; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(hush, 2400); };
+const hush = () => { toastEl.classList.remove('on', 'act'); tt = setTimeout(() => { toastEl.textContent = ''; }, 500); };
 // A delete happens at once and can be taken back while the ring runs down.
 let un = null;
-function undo(m, back) { un = back; toastEl.innerHTML = `<svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" pathLength="100"/></svg><span>${esc(m)}</span>${btn('undo', ic('undo') + '復原')}`; toastEl.classList.add('on', 'act'); clearTimeout(tt); tt = setTimeout(() => { un = null; toastEl.classList.remove('on', 'act'); }, 6500); }
+function undo(m, back) { un = back; toastEl.innerHTML = `<svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" pathLength="100"/></svg><span>${esc(m)}</span>${btn('undo', ic('undo') + '復原')}`; toastEl.classList.add('on', 'act'); clearTimeout(tt); tt = setTimeout(() => { un = null; hush(); }, 6500); }
 // Takes back a change to the exercise list, unless the list changed again since.
 const undoList = (m, c, prev, fx) => { const L = blkList(c), now = JSON.stringify(L); undo(m, () => { const l = c === 'w' ? S.W?.blocks : c === 'h' ? S.rec?.blocks : S.edit?.blocks; if (!l || JSON.stringify(l) !== now) { toast('之後又改過，無法復原'); return; } l.splice(0, l.length, ...prev); if (fx) FX.del = fx; toast('已復原'); }); };
 const open = (k, o = {}) => { ui.sheet = { k, t0: uid(), ...o }; };
@@ -771,7 +776,7 @@ const A = {
   impok() { const r = ui.imp; ui.imp = null; ui.sheet = null; if (r.json) { if (r.rev) { const c = cloud.rev; takeBackup(r.json, r); if (r.old) { cloud.rev = c || r.rev; cloud.sum = ''; } keepCloud(); } else { S = r.json; S.W ||= null; S.edit = S.rec = null; fix(); } ui = { ...UI0, open: {}, nav: [], pos: {}, over: [] }; toast('已還原備份'); return; } Object.assign(S.custom, r.made); S.hist = [...S.hist, ...r.L].sort((a, b) => a.at - b.at); toast(save() ? `已匯入 ${r.L.length} 次訓練` : '儲存空間不足，重新開啟後可能會消失'); },
   woedit(id) { edit0(id, 'info'); }, wosets(id) { edit0(id, 'sets'); }, recsets() { S.rec.b0 = clone(S.rec.blocks); S.rec.v = 'sets'; ui.open = {}; }, nopic() { S.rec.pic = null; }, recrpe(n) { S.rec.rpe = +n; },
   recx() { if (S.rec.was === recKey()) { A.recx2(); return; } open('confirm', { t: '放棄修改？', p: '這次的修改不會儲存。', yes: 'recx2', y: '放棄修改' }); }, recx2() { S.rec = null; ui.sheet = null; ui.back = true; },
-  recok() { const e = S.rec, sets = recSets(); let h = S.hist.find(x => x.id === e.id); if (!sets.length) return toast(e.fresh ? '先加入做過的運動' : '至少要留一個動作'); const add = !h && e.fresh; if (add) { h = { id: e.id, tpl: null }; S.hist.push(h); go('wo', h.id); } if (h) { Object.assign(h, { at: e.at, day: ymd(new Date(e.at)), min: e.min, name: e.name.trim() || '未命名', desc: (e.desc || '').trim(), note: (e.note || '').trim(), pic: e.pic || null, rpe: e.rpe, kcal: kcal(e.min, e.rpe, toKg(S.bw)) }); if (e.sets0 !== JSON.stringify(sets)) h.sets = sets; if (add || h.hk || hk.q['w:' + h.id]) hWo(h); S.hist.sort((a, b) => a.at - b.at); } S.rec = null; ui.back = true; toast('已儲存'); },
+  recok() { const e = S.rec, sets = recSets(); if (e.at + e.min * 6e4 > Date.now() + 6e4 && (e.fresh || JSON.stringify([e.at, e.min]) !== JSON.stringify((h => [h?.at, h?.min])(S.hist.find(x => x.id === e.id))))) return toast('結束時間不能在未來，請改開始時間或時間長度'); let h = S.hist.find(x => x.id === e.id); if (!sets.length) return toast(e.fresh ? '先加入做過的運動' : '至少要留一個動作'); const add = !h && e.fresh; if (add) { h = { id: e.id, tpl: null }; S.hist.push(h); go('wo', h.id); } if (h) { Object.assign(h, { at: e.at, day: ymd(new Date(e.at)), min: e.min, name: e.name.trim() || '未命名', desc: (e.desc || '').trim(), note: (e.note || '').trim(), pic: e.pic || null, rpe: e.rpe, kcal: kcal(e.min, e.rpe, toKg(S.bw)) }); if (e.sets0 !== JSON.stringify(sets)) h.sets = sets; if (add || h.hk || hk.q['w:' + h.id]) hWo(h); S.hist.sort((a, b) => a.at - b.at); } S.rec = null; ui.back = true; toast('已儲存'); },
   setsx() { if (S.rec.direct) { A.recx(); return; } S.rec.blocks = S.rec.b0; S.rec.v = 'info'; }, setsok() { if (S.rec.direct) { A.recok(); return; } S.rec.v = 'info'; },
   again(id) { guard('again2:' + id, () => { const h = S.hist.find(x => x.id === id); begin(h.name, null, fromHist(h)); }); }, again2(id) { S.W = null; A.again(id); }, astpl(id) { const h = S.hist.find(x => x.id === id); S.tpls.push({ id: uid(), name: h.name, blocks: fromHist(h) }); ui.sheet = null; toast('已存成範本'); },
   share(id) { const h = id ? S.hist.find(x => x.id === id) : recOf(), t = `${h.name}（${dayTxt(h.day)}）\n${hm(h.min)}，${volTxt(vol(h))} ${S.unit}，約 ${h.kcal} 大卡\n` + groups(h).flatMap(g => g.ex.map(([e, L]) => `${exName(e)}：${L.map(s => setTxt(s)).join('、')}`)).join('\n'); ui.sheet = null; send(t, '已複製訓練內容'); },
@@ -788,8 +793,8 @@ const A = {
   rm(c, k, i) { const L = blkList(c), b = L[k]; if (hasDone(b, b.items[i])) return toast('已有完成的組，先取消勾選才能移除'); const prev = clone(L), nm = exName(b.items[i].ex); b.items.splice(i, 1); if (!b.items.length) { L.splice(k, 1); if (c === 'w') S.W.b = clamp(S.W.b, 0, Math.max(0, L.length - 1)); ui.sheet = null; } undoList(`已移除${nm}`, c, prev); },
   rmset(c, k, s) { const b = blkList(c)[k]; s = +s; if (b.sets === 1) return toast('至少要有一組'); const at = x => +x.split('|')[0]; if (Object.keys(b.done || {}).some(x => at(x) === s)) return toast('這組已完成，先取消勾選才能刪除'); const prev = clone(blkList(c)), id = 'b-' + b.id; FX.del = { id, s }; for (const f of ['done', 'ov']) b[f] = Object.fromEntries(Object.entries(b[f] || {}).filter(([x]) => at(x) !== s).map(([x, v]) => [at(x) > s ? `${at(x) - 1}|${x.split('|').slice(1).join('|')}` : x, v])); b.sets--; undoList('已刪除一組', c, prev, { id, s, back: true }); },
   wu(c, k, ...x) { const b = blkList(c)[k], key = x.join(':'), t = steps(b).find(y => y.key === key); if (!t) return; const on = !(t.done || t).wu; b.ov ||= {}; b.ov[key] = { ...b.ov[key], wu: on ? 1 : 0 }; if (t.done) { if (on) t.done.wu = 1; else delete t.done.wu; } toast(on ? '熱身組，不計入訓練量和個人紀錄' : '改回正式組'); },
-  hon() { if (hk.busy) return; hk.busy = true; hk.bad = ''; hAsk('request').then(() => { hk.on = true; hk.at = 0; hk.busy = false; return hSync(); }).catch(e => { hk.busy = false; hk.bad = HERR[e.message] || HERR.failed; keepHk(); later(); }); },
-  hsync() { clearTimeout(hT); hSync(); }, hflag(k) { hk[k] = !hk[k]; keepHk(); }, hoff() { clearTimeout(hT); hk = { ...HK0(), no: hk.no }; keepHk(); toast('已停止連接，Apple 健康裡的資料仍保留'); },
+  hon() { if (hk.busy) return; hk.busy = true; hk.bad = ''; hAsk('request').then(r => { hk.w = r.write || null; hk.on = true; hk.at = 0; hk.busy = false; return hSync(); }).catch(e => { hk.busy = false; hk.bad = HERR[e.message] || HERR.failed; keepHk(); later(); }); },
+  hsync() { clearTimeout(hT); hSync(); }, hflag(k) { hk[k] = !hk[k]; const p = { wo: 'w:', wt: 'b:' }[k]; if (p && !hk[k]) for (const q of Object.keys(hk.q)) if (q.startsWith(p) && hk.q[q] === 'save') delete hk.q[q]; keepHk(); }, hoff() { clearTimeout(hT); hk = { ...HK0(), no: hk.no }; keepHk(); toast('已停止連接，Apple 健康裡的資料仍保留'); },
   exn(e) { open('exn', { e, n: S.exn[e] || '' }); }, exnok() { const f = ui.sheet, n = f.n.trim(); if (n) S.exn[f.e] = n.slice(0, 200); else delete S.exn[f.e]; ui.sheet = null; toast(n ? '已儲存備註' : '已清除備註'); },
   plate(c, k) { const b = blkList(c)[k], L = steps(b), x = L.find(y => !y.done && !y.wu) || L.at(-1); open('plate', { v: disp((x.done || x).w) }); }, plv(d) { ui.sheet.v = Math.max(0, Math.round((ui.sheet.v + +d) * 100) / 100); },
   delbw(day) { const i = S.bwl.findIndex(x => x.day === day), x = S.bwl[i]; if (!x) return; S.bwl.splice(i, 1); const q = hk.q['b:' + day]; if (x.hk) hk.no.push(day); else hWt(day, true); keepHk(); undo('已刪除體重紀錄', () => { hk.no = hk.no.filter(d => d !== day); if (q) hk.q['b:' + day] = q; else delete hk.q['b:' + day]; keepHk(); if (!S.bwl.some(y => y.day === day)) S.bwl.push(x); S.bwl.sort((a, b) => a.at - b.at); if (S.bwl.at(-1) === x) S.bw = { v: x.v, u: x.u }; toast('已復原'); }); if (S.bwl.length) { const l = S.bwl.at(-1); S.bw = { v: l.v, u: l.u }; } },
@@ -817,8 +822,8 @@ const A = {
   finish() { const l = S.W.tickAt, idle = l && Date.now() - l > 18e5; open('finish', { at: idle ? l : Date.now(), idle, rpe: 0, upd: false }); }, rpe(n) { ui.sheet.rpe = +n; }, upd(v) { ui.sheet.upd = v === '1'; },
   askdiscard() { open('confirm', { t: '捨棄這次訓練？', p: '完成的組數不會留下紀錄。', yes: 'discard', y: '捨棄' }); }, discard() { const W = S.W, n = doneSets().length; S.W = null; ui.sheet = null; ui.tab = 'gym'; if (n) undo('已捨棄這次訓練', () => { if (S.W) return toast('已有新的訓練，無法復原'); S.W = W; ui.tab = 'work'; ui.over = []; toast('已復原'); }); },
   saveh() {
-    const W = S.W, f = ui.sheet, min = finMin(), t = S.tpls.find(x => x.id === W.tpl);
-    S.hist.push({ id: uid(), day: ymd(new Date(W.start)), at: W.start, name: W.name, note: (W.note || '').trim(), tpl: W.tpl, min, rpe: f.rpe, kcal: kcal(min, f.rpe, toKg(S.bw)), sets: doneSets() }); hWo(S.hist.at(-1)); S.hist.sort((a, b) => a.at - b.at);
+    const W = S.W, f = ui.sheet, min = finMin(), st0 = Math.min(W.start, f.at - min * 6e4), t = S.tpls.find(x => x.id === W.tpl);
+    S.hist.push({ id: uid(), day: ymd(new Date(st0)), at: st0, name: W.name, note: (W.note || '').trim(), tpl: W.tpl, min, rpe: f.rpe, kcal: kcal(min, f.rpe, toKg(S.bw)), sets: doneSets() }); hWo(S.hist.at(-1)); S.hist.sort((a, b) => a.at - b.at);
     if (f.upd) { const bs = cleanBlocks(W.blocks); if (t) t.blocks = bs; else S.tpls.push({ id: uid(), name: W.name, blocks: bs }); }
     S.W = null; ui.sheet = null; ui.tab = 'home'; ui.nav = []; ui.day = null; toast('訓練已儲存');
   },
