@@ -39,7 +39,15 @@ function fresh() {
   if (real()) hist.length = 0;   // samples are only for the prototype
   return { unit: 'kg', bw: { v: 72, u: 'kg' }, tpls, hist, custom: {}, learn: {}, fac: {}, asked: {}, exn: {}, bwl: [], W: null, edit: null, set: SET0() };
 }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch { return false; } };
+// S.rv counts saves. The iPhone app keeps a second copy outside the web view (bridge `store`), and the newer one wins at start.
+const sbridge = () => window.webkit?.messageHandlers?.store, sAsk = (op, o = {}) => sbridge().postMessage({ op, ...o });
+let saveT = null, storeT = null;
+const save = () => { clearTimeout(saveT); saveT = null; S.rv = (S.rv || 0) + 1; let t; try { t = JSON.stringify(S); localStorage.setItem(KEY, t); } catch { if (t) store(t); return false; } store(t); return true; };
+const store = (t, now) => { if (!sbridge()) return; clearTimeout(storeT); const f = () => { storeT = null; sAsk('set', { rev: S.rv, text: t }).catch(() => { }); }; if (now || document.visibilityState === 'hidden') f(); else storeT = setTimeout(f, 700); };
+const saveSoon = () => { if (saveT === null) saveT = setTimeout(kept, 80); };
+const flush = () => { if (!S) return; if (saveT !== null) kept(); if (storeT !== null) store(JSON.stringify(S), true); };
+const kept = () => { if (save()) full = false; else if (!full) { full = true; open('full'); render(); } };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); }); window.addEventListener('pagehide', flush);
 
 /* ---------- domain ---------- */
 const exInfo = id => EXERCISES[id] || S.custom[id] || ['未知動作', '', [], [], 0];
@@ -60,6 +68,8 @@ const stepW = (w, d) => { const c = disp(w), i = inc(); return { v: Math.max(0, 
 function kcal(min, rpe, kg) { return Math.round((rpe <= 5 ? 3.5 : rpe <= 7 ? 5 : 6) * 3.5 * kg / 200 * min); }
 const vol = h => work1(h.sets).reduce((a, s) => a + toKg(s.w) * s.r, 0);
 const e1rm = s => s.r && !s.wu ? toKg(s.w) * (1 + s.r / 30) : 0;
+// Kept only while one page is being drawn, so it can never be out of date.
+let memos = null; const memo = (k, f) => { if (!memos) return f(); if (!memos.has(k)) memos.set(k, f()); return memos.get(k); };
 const lastSet = ex => { for (let i = S.hist.length - 1; i >= 0; i--) { const s = S.hist[i].sets.filter(x => x.ex === ex && !x.wu); if (s.length) return s[0]; } return null; };
 // Every working set of the last time, with equal weights joined: 60 kg × 8、8、7
 const lastTxt = ex => { for (let i = S.hist.length - 1; i >= 0; i--) { const L = S.hist[i].sets.filter(x => x.ex === ex && !x.wu); if (!L.length) continue; if (isCardio(ex) || L.some(s => !s.r)) return L.slice(0, 3).map(s => setTxt(s)).join('、') + (L.length > 3 ? '…' : ''); const G = []; for (const s of L) { const w = wTxt(s.w); if (G.at(-1)?.w === w) G.at(-1).r.push(s.r); else G.push({ w, r: [s.r] }); } return G.map(g => `${g.w} × ${g.r.join('、')}`).join('；'); } return ''; };
@@ -77,11 +87,12 @@ function residual(m) {
   }
   return f;
 }
-const recovery = m => Math.round(100 * (1 - Math.min(.95, residual(m))));
+const recovery = m => memo('r' + m, () => Math.round(100 * (1 - Math.min(.95, residual(m)))));
 const hoursTo90 = m => { const f = residual(m); return f <= .1 ? 0 : Math.ceil(TAU * (S.fac[m] || 1) * Math.log(f / .1)); };
-function weekSets(m) { const from = +daysAgo(6) - 18 * 36e5; let n = 0; for (const h of S.hist) if (h.at >= from) for (const s of work1(h.sets)) if (exInfo(s.ex)[2].includes(m)) n++; return n; }
+const weekSets = m => memo('w' + m, () => weekSets0(m));
+function weekSets0(m) { const from = +daysAgo(6) - 18 * 36e5; let n = 0; for (const h of S.hist) if (h.at >= from) for (const s of work1(h.sets)) if (exInfo(s.ex)[2].includes(m)) n++; return n; }
 const recovered = r => r >= 80 ? ['已恢復', 'var(--green)', '#26402a'] : r >= 50 ? ['恢復中', 'var(--orange)', '#49351f'] : ['疲勞', 'var(--red)', '#4a2925'];
-const lastTrained = m => { for (let i = S.hist.length - 1; i >= 0; i--) if (S.hist[i].sets.some(s => exInfo(s.ex)[2].includes(m))) return Math.round((+daysAgo(0) - +new Date(S.hist[i].day + 'T18:00')) / 864e5); return null; };
+const lastTrained = m => memo('l' + m, () => lastTrained0(m)), lastTrained0 = m => { for (let i = S.hist.length - 1; i >= 0; i--) if (S.hist[i].sets.some(s => exInfo(s.ex)[2].includes(m))) return Math.round((+daysAgo(0) - +new Date(S.hist[i].day + 'T18:00')) / 864e5); return null; };
 const since = n => { const d = daysAgo(n - 1); d.setHours(0, 0, 0, 0); return +d; };
 const inDays = n => S.hist.filter(h => h.at >= since(n));
 const wdOff = d => (d.getDay() - S.set.w0 + 7) % 7, WD = () => Array.from({ length: 7 }, (_, i) => '日一二三四五六'[(i + +S.set.w0) % 7]);
@@ -124,7 +135,7 @@ const when = at => { const d = new Date(at), k = ymd(d), t = `${d.getHours() < 1
 const ago = at => { const n = Math.round((+daysAgo(0) - new Date(at).setHours(18, 0, 0, 0)) / 864e5); return n < 1 ? '今天' : n < 7 ? `${n} 天前` : n < 60 ? `${Math.floor(n / 7)} 週前` : `${Math.floor(n / 30)} 個月前`; };
 const RT = ['', '極輕鬆', '很輕鬆', '輕鬆', '稍輕鬆', '適中', '中等', '困難', '很困難', '極困難', '力竭'];
 const tplMus = t => [...new Set(t.blocks.flatMap(b => b.items.flatMap(i => exInfo(i.ex)[2])))], tplRec = t => { const m = tplMus(t); return m.length ? Math.round(m.reduce((a, x) => a + recovery(x), 0) / m.length) : 100; };
-const tplLast = t => Math.max(0, ...S.hist.filter(h => h.tpl === t.id).map(h => h.at));
+const tplLast = t => memo('t' + t.id, () => tplLast0(t)), tplLast0 = t => Math.max(0, ...S.hist.filter(h => h.tpl === t.id).map(h => h.at));
 const cleanBlocks = bs => clone(bs).map(({ done, ...b }) => b);
 
 // Learning: how often this person replaced one exercise by another.
@@ -160,8 +171,22 @@ const field = (id, v, a, l, x = 'inputmode="decimal"') => `<label>${l}<input id=
 const defs = document.getElementById('defs'), crops = {};
 defs.innerHTML = Object.entries(BODY).map(([side, o]) => Object.entries(o).map(([m, d]) => `<path id="${side}-${m}" d="${d}"/>`).join('') + `<g id="${side}-all">${Object.keys(o).map(m => `<use href="#${side}-${m}"/>`).join('')}</g>`).join('');
 for (const m of Object.keys(MUSCLES)) { const side = BODY.front[m] && !['triceps', 'trapezius', 'calves'].includes(m) ? 'front' : 'back', b = document.getElementById(`${side}-${m}`).getBBox(), z = Math.max(b.width, b.height) * 1.25 + 60; crops[m] = [side, `${b.x + b.width / 2 - z / 2} ${b.y + b.height / 2 - z / 2} ${z} ${z}`]; }
-const thumb = (ex, c = '') => { const m = exInfo(ex)[2][0] || 'chest', [side, box] = crops[m]; return `<svg class="th ${c}" viewBox="${box}" aria-hidden="true"><use href="#${side}-all" fill="#aaa9a7" stroke="#dcdcdc" stroke-width="4"/>${exInfo(ex)[2].map(x => BODY[side][x] ? `<use href="#${side}-${x}" fill="#4f9a3c" stroke="#dcdcdc" stroke-width="4"/>` : '').join('')}</svg>`; };
+// Body drawings are long vector paths. Drawing them again on every scroll is slow, so each distinct one is turned into a
+// picture once, first as SVG and then, when the phone is idle, as a bitmap.
+const pics = new Map(), todo = []; let drawing = false;
+function pic(key, w, h, make) {
+  let p = pics.get(key); if (!p) { p = { url: URL.createObjectURL(new Blob([make()], { type: 'image/svg+xml' })), w, h, key }; pics.set(key, p); todo.push(p); if (!drawing) { drawing = true; setTimeout(raster, 900); } }
+  return p;
+}
+function raster() {
+  const p = todo.shift(); if (!p) { drawing = false; return; } const im = new Image(), next = () => setTimeout(raster, 30);
+  im.onload = () => { try { const c = document.createElement('canvas'); c.width = p.w; c.height = p.h; c.getContext('2d').drawImage(im, 0, 0, p.w, p.h); c.toBlob(b => { if (b) { const old = p.url; p.url = URL.createObjectURL(b); document.querySelectorAll('img[data-pic]').forEach(e => { if (e.src === old) e.src = p.url; }); setTimeout(() => URL.revokeObjectURL(old), 4000); } next(); }); } catch { next(); } }; im.onerror = next; im.src = p.url;
+}
+const svgOf = (side, box, w, h, fill, stroke, sw) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${box}"><g stroke="${stroke}" stroke-width="${sw}">${Object.entries(BODY[side]).map(([m, d]) => `<path d="${d}" fill="${fill(m)}"/>`).join('')}</g></svg>`;
+const img = (p, c, x = '') => `<img class="${c}" src="${p.url}" data-pic alt="" draggable="false" decoding="async"${x}>`;
+const thumb = (ex, c = '') => { const P = exInfo(ex)[2], m = P[0] || 'chest', [side, box] = crops[m], n = c === 'hero' ? 900 : 180; return img(pic(`${n}|${m}|${P}`, n, n, () => svgOf(side, box, n, n, k => P.includes(k) ? '#4f9a3c' : '#aaa9a7', '#dcdcdc', 4)), `th ${c}`); };
 function bodies(fill, label) {
+  if (!label) return `<div class="bodies">${[['front', 0], ['back', 724]].map(([side, x]) => { const f = m => fill(MUSCLES[m] ? m : ''), k = Object.keys(BODY[side]).map(f).join(); return img(pic(side + k, 330, 606, () => svgOf(side, `${x} 90 724 1330`, 330, 606, f, '#59595c', 3)), 'bdy'); }).join('')}</div>`;
   const one = (side, x) => `<svg viewBox="${x} 90 724 1330" ${label ? 'role="group"' : 'aria-hidden="true"'}>${Object.keys(BODY[side]).map(m => { const u = `<use href="#${side}-${m}" fill="${MUSCLES[m] ? fill(m) : fill('')}"/>`; return MUSCLES[m] && label ? `<g class="m ${ui.muscle === m ? 'on' : ''}" data-a="muscle:${m}" role="button" tabindex="0" aria-label="${MUSCLES[m]} ${label(m)}">${u}</g>` : u; }).join('')}</svg>`;
   return `<div class="bodies">${one('front', 0)}${one('back', 724)}</div>`;
 }
@@ -196,7 +221,7 @@ const tpls = () => `${head('已儲存的範本', rb('back', 'back', '返回'), r
   <div class="row" style="margin:8px 0 14px;gap:7px">${btn('sheet:tagf', ic('tune') + (ui.tt ? esc(ui.tt) : '依標籤篩選'), 'pill sm g')}${btn('sheet:musf', ic('gym') + (ui.tm ? MUSCLES[ui.tm] : '所有肌肉群組'), 'pill sm g')}${rb('sheet:sortf', 'sort', `排序：${SORT[ui.ts][0]}`)}</div><div id="tlist">${tplList()}</div></div>`;
 function cal() {
   const by = {}; for (const h of S.hist) by[h.day] = (by[h.day] || 0) + 1;
-  const now = new Date(), a = S.hist.length ? new Date(Math.min(...S.hist.map(h => h.at))) : now, n = (now.getFullYear() - a.getFullYear()) * 12 + now.getMonth() - a.getMonth() + 2, t0 = ymd(now);
+  const now = new Date(), two = new Date(now.getFullYear() - 2, now.getMonth(), 1), a = new Date(Math.min(+two, ...S.hist.map(h => h.at))), n = (now.getFullYear() - a.getFullYear()) * 12 + now.getMonth() - a.getMonth() + 4, t0 = ymd(now);
   return `${head('日曆', rb('back', 'back', '返回'), '', 'on')}<div class="scr" id="cal">${Array.from({ length: n }, (_, i) => { const d = new Date(a.getFullYear(), a.getMonth() + i, 1), m = ymd(d).slice(0, 7), days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return `<section ${m === t0.slice(0, 7) ? 'id="mnow"' : ''}><h2>${d.getFullYear()} 年 ${d.getMonth() + 1} 月</h2><div class="mon">${WD().map(x => `<span>週${x}</span>`).join('')}${'<i></i>'.repeat(wdOff(d))}${Array.from({ length: days }, (_, j) => { const k = `${m}-${pad(j + 1)}`; return by[k] ? btn('dayw:' + k, ic('lift'), 'hit', `aria-label="${dayTxt(k)}，${by[k]} 次訓練"`) : `<b class="${k === t0 ? 'now' : ''}">${j + 1}</b>`; }).join('')}</div></section>`; }).join('')}</div>`;
 }
 const RCOL = ['#5fcad6', '#c44de8', '#6cc4fa', '#3f8cf4', '#f0a04b', '#7ed07f'];
@@ -236,7 +261,7 @@ const wosets = () => `${head('編輯健身運動記錄', rb('setsx', 'x', '取�
 /* ---------- tab 2: home feed ---------- */
 function home() {
   const L = [...S.hist].reverse();
-  return `${head('主頁')}<div class="scr"><h1 class="ttl">主頁</h1>${L.slice(0, ui.feed).map(post).join('') || '<p class="sub">完成訓練後，紀錄會出現在這裡。</p>'}${L.length > ui.feed ? btn('more', '顯示更多', 'pill full', 'style="margin-top:14px"') : ''}</div>`;
+  return `${head('主頁')}<div class="scr"><h1 class="ttl">主頁</h1>${btn('go:fit', `<span class="av">${esc([...(S.name || '我')][0])}</span><span class="g"><b>${esc(S.name || '我')}</b><br><span class="sub">身高 ${S.set.h ? `${S.set.h} 公分` : '未設定'}，體重 ${wTxt(S.bw)}</span></span>${ic('next')}`, 'rowc', 'aria-label="個人檔案"')}${L.slice(0, ui.feed).map(post).join('') || '<p class="sub">完成訓練後，紀錄會出現在這裡。</p>'}${L.length > ui.feed ? btn('more', '顯示更多', 'pill full', 'style="margin-top:14px"') : ''}</div>`;
 }
 function post(h) {
     const p = {}, q = {}; for (const s of h.sets) { exInfo(s.ex)[2].forEach(m => p[m] = (p[m] || 0) + 1); exInfo(s.ex)[3].forEach(m => q[m] = (q[m] || 0) + 1); }
@@ -418,11 +443,12 @@ const P = {
   set() { const s = S.set; return page('設定', `${btn('go:tips', `<span class="tan">${ic('info')}</span><b class="g">提示與技巧</b>${ic('next')}`, 'rowc one')}
     <p class="lab">帳戶</p>${list(li('go:acct', 'me', '帳戶與備份', esc(cloud.email || (bridge() ? '未登入' : ''))))}
     <p class="lab">你的裝置</p>${list(li('go:conn', 'watch', 'Apple Watch', '尚未支援'))}
-    <p class="lab">自定</p>${list(li('go:fit', 'me', '你的健身個人檔案') + li('go:wkg', 'bolt', '周連續記錄') + li('go:gymp', 'house', '健身房') + li('go:lang', 'globe', '語言') + li('go:a11y', 'me', '輔助功能') + fl('一週開始於', sel('s-w0', 'set:w0', [[1, '星期一'], [0, '星期日'], [6, '星期六']], s.w0, '一週開始於'), 'cal'))}
+    <p class="lab">自定</p>${list(li('go:fit', 'me', '你的健身個人檔案') + li('go:wkg', 'bolt', '周連續記錄') + li('go:gymp', 'house', '健身房') + li('go:lang', 'globe', '語言') + li('go:a11y', 'me', '輔助功能') + li('go:fps', 'pulse', '流暢度檢測') + fl('一週開始於', sel('s-w0', 'set:w0', [[1, '星期一'], [0, '星期日'], [6, '星期六']], s.w0, '一週開始於'), 'cal'))}
     <p class="lab">健身運動設定</p>${list(li('go:wset', 'gym', '健身運動設定') + `<div class="li">${ic('kg')}<span class="g">負重單位</span>${segs('unit', [['kg', 'kg'], ['lb', 'lb']], S.unit)}</div><div class="li">${ic('ruler')}<span class="g">距離單位</span>${segs('dist', [['km', 'km'], ['mi', 'mi']], s.dist)}</div>`)}
-    <p class="lab">數據及私隱</p>${list(li('go:conn', 'heart', 'Apple 健康同步', hState()) + li('go:priv', 'lock', '私隱') + li('go:out', 'share', '匯出健身記錄數據') + li('go:inn', 'save', '匯入健身記錄數據') + li('sheet:learn', 'brain', '學習紀錄') + (real() ? '' : li('wipe', 'x', '清空紀錄，從零開始')) + li('reset', 'rep', real() ? '清除這支手機的資料' : '還原範例資料'))}
+    <p class="lab">數據及私隱</p>${list(li('go:conn', 'heart', 'Apple 健康同步', hState()) + li('go:priv', 'lock', '私隱') + li('go:out', 'share', '匯出健身記錄數據') + li('go:inn', 'save', '匯入健身記錄數據') + (sbridge() ? li('slist', 'rep', '手機上的每日副本') : '') + li('sheet:learn', 'brain', '學習紀錄') + (real() ? '' : li('wipe', 'x', '清空紀錄，從零開始')) + li('reset', 'rep', real() ? '清除這支手機的資料' : '還原範例資料'))}
     <p class="lab">幫助</p>${list(li('go:faq', 'info', '常見問題') + li('sheet:about', 'text', '圖資來源'))}`, '', 'x'); },
   lang() { return page('語言', `${list(`<div class="li"><span class="g">應用程式語言</span><span class="sub">繁體中文</span></div>` + tog('en', '英文動作名稱'))}<p class="sub note">開啟後，動作會顯示英文名稱，例如 Barbell Bench Press。搜尋時中英文都可以用。</p>`); },
+  fps() { const f = ui.fps; return page('流暢度檢測', `<section class="card" style="text-align:center"><p class="n" style="font-size:55px;line-height:1.2">${f ? f.run ? '…' : f.hz : '—'}</p><p class="sub">每秒更新次數</p>${f && !f.run ? `<p style="margin-top:12px">最慢的一格 ${f.max} 毫秒，掉了 ${f.drop} 格</p>` : ''}<div class="fpsb"><i class="${f?.run ? 'on' : ''}"></i></div></section>${btn('fps', f?.run ? '檢測中…' : '開始檢測', 'pill w full', `style="margin-top:14px"${f?.run ? ' disabled' : ''}`)}<p class="sub note">支援 ProMotion 的 iPhone 應接近 120，其他機型是 60。開啟低耗電模式或手機過熱時，系統會降低。</p>`); },
   a11y() { return page('輔助功能', `${list(tog('calm', '減少動態效果'))}<p class="sub note">開啟後，畫面會直接切換，不播放動畫。手機系統已開啟「減少動態效果」時，也會自動關閉動畫。</p>`); },
   wset() { const s = S.set; return page('健身運動設定', `<p class="lab" style="margin-top:6px">新加入的動作</p>${list(`<div class="li"><span class="g">預設組數<br><span class="sub">${s.sets} 組</span></span>${step('num1:sets', s.sets, 1, 10)}</div><div class="li"><span class="g">預設休息時間<br><span class="sub">${mmss(s.rest)}</span></span>${step('num1:rest', s.rest, 0, 600)}</div>`)}<p class="lab">訓練中</p>${list(tog('auto', '自動更新後面的組') + tog('snd', '休息結束時播放提示音') + tog('vib', '休息結束時震動') + tog('awake', '保持螢幕開啟'))}<p class="sub note">自動更新：改了一組的重量或次數，後面數值相同、還沒完成的組會一起改。提示音、震動和保持螢幕開啟要看裝置是否支援。網頁版在螢幕鎖住時不會響。</p>`); },
   priv() { return page('私隱', `<section class="card"><b>資料存在這台裝置</b><p class="sub" style="margin-top:8px">這個 App 沒有自己的伺服器。只有你登入 Google 並備份時，訓練紀錄、身體資料和照片才會存到你自己的 Google 雲端硬碟。沒有備份時，刪除 App 或清除瀏覽器資料，紀錄也會消失。</p></section><section class="card"><b>Apple 健康</b><p class="sub" style="margin-top:8px">只有你在 iPhone App 連接後才會讀寫。從 Apple 健康讀到的心率只留在這支手機，不會放進 Google 備份。讀到的體重會加進體重紀錄，所以會跟著備份。自己匯出的 JSON 檔會包含心率。</p></section>${btn('go:out', '匯出備份', 'pill full', 'style="margin-top:14px"')}`); },
@@ -501,8 +527,8 @@ P.conn = () => {
   if (!has) return page('Apple 健康和 Apple Watch', card(bridge() ? '無法使用' : '只限 iPhone App', p('網頁讀不到 Apple 健康，要在 iPhone App 裡連接。')) + watch);
   if (!hk.on) return page('Apple 健康和 Apple Watch', card('尚未連接', `${hk.bad ? `<p style="margin-top:10px;color:var(--orange)">${hk.bad}</p>${hk.bad === HERR.no_entitlement ? p('重新簽章時，健康權限可能被拿掉。訓練紀錄和其他功能都能照常使用。要用健康功能，可以改用保留健康權限的方式安裝。') : ''}` : ''}${btn('hon', hk.busy ? '連接中…' : hk.bad ? '再試一次' : '連接 Apple 健康', 'pill w full', `style="margin-top:14px"${hk.busy ? ' disabled' : ''}`)}`) + what + watch);
   return page('Apple 健康和 Apple Watch', card('已連接', `${p(hk.at ? `上次同步：${when(hk.at)}` : '還沒有同步')}${hk.bad ? `<p class="sub" style="color:var(--orange)">${hk.bad}</p>` : ''}${wait ? `<p class="sub">還有 ${wait} 筆等著寫入</p>` : ''}${btn('hsync', hk.busy ? '同步中…' : '立即同步', 'pill full', `style="margin-top:14px"${hk.busy ? ' disabled' : ''}`)}`)
-    + (hk.at && !hk.n ? `<div class="ban"><b>沒有讀到體重</b><p class="sub">可能還沒有體重資料，也可能沒有允許讀取。iOS 不會告訴 App 是哪一種。可以到 iPhone「設定」的「健康」，在資料取用權限裡檢查這個 App。</p></div>` : '')
-    + (no => no.length ? `<div class="ban"><b>沒有寫入權限</b><p class="sub">${no.join('、')}不會寫進 Apple 健康。可以到 iPhone「設定」的「健康」，在資料取用權限裡打開，等待中的紀錄會自動補寫。</p></div>` : '')([['workout', 'wo', '訓練'], ['weight', 'wt', '體重'], ['energy', 'kc', '估計熱量']].filter(([k, f]) => hk[f] && hNo(k)).map(x => x[2]))
+    + (hk.at && !hk.n ? `<div class="ban"><b>沒有讀到體重</b><p class="sub">可能還沒有體重資料，也可能沒有允許讀取。iOS 不會告訴 App 是哪一種。可以到 iPhone 的「設定 → App → 健身紀錄 → 健康」檢查這個 App。</p></div>` : '')
+    + (no => no.length ? `<div class="ban"><b>沒有寫入權限</b><p class="sub">${no.join('、')}不會寫進 Apple 健康。可以到 iPhone 的「設定 → App → 健身紀錄 → 健康」打開，等待中的紀錄會自動補寫。</p></div>` : '')([['workout', 'wo', '訓練'], ['weight', 'wt', '體重'], ['energy', 'kc', '估計熱量']].filter(([k, f]) => hk[f] && hNo(k)).map(x => x[2]))
     + `<p class="lab">寫入 Apple 健康</p>${list(htog('wo', '完成的訓練') + htog('wt', '輸入的體重') + htog('kc', '估計熱量', '會計入活動熱量'))}<p class="sub note">熱量是用時間、體重和用力程度估算的。訓練時戴著 Apple Watch，手錶已經會記錄熱量，建議不要開。只有連接之後的新紀錄會寫入。</p>${btn('hoff', '停止連接', 'txt full', 'style="color:var(--red)"')}` + watch);
 };
 const EQ = () => [...new Set(Object.values(EXERCISES).map(e => e[1]))];
@@ -519,7 +545,7 @@ const keepCloud = () => { const { state, found, ...c } = cloud; try { localStora
 const CERR = { bad: '雲端的備份讀不出來', cancelled: '已取消', offline: '沒有網路，稍後再試', expired: '登入已過期，請重新登入', not_configured: '還沒有設定 Google 用戶端 ID', drive_off: '還沒有啟用 Google Drive API', denied: '沒有允許存取雲端硬碟，無法備份' };
 const cloudAsk = async (op, o = {}) => { const r = await bridge().postMessage({ op, ...o }); if (!r?.ok) throw Error(r?.error || 'failed'); return r; };
 const cloudFail = e => { if (e.message === 'expired') { cloud.email = ''; keepCloud(); } toast(CERR[e.message] || 'Google 備份沒有成功，稍後再試'); };
-const backupText = () => { const { W, edit, rec, ...d } = S; return JSON.stringify({ ...d, hist: d.hist.map(({ hr, ...h }) => h) }); };
+const backupText = () => { const { W, edit, rec, rv, ...d } = S; return JSON.stringify({ ...d, hist: d.hist.map(({ hr, ...h }) => h) }); };
 const sumOf = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0; return t.length + '-' + h; };
 async function cloudDo(state, f) { if (cloud.state) return; cloud.state = state; render(); try { await f(); } catch (e) { cloudFail(e); } cloud.state = ''; keepCloud(); render(); }
 const dirty = () => !!cloud.email && sumOf(backupText()) !== cloud.sum;
@@ -539,7 +565,7 @@ function merge(o) {
   S.hist = by(o.hist, S.hist).sort((a, b) => a.at - b.at); S.tpls = by(o.tpls.filter(t => S.tpls.some(x => x.id === t.id) || !mine.has(bare(t))), S.tpls); S.custom = { ...o.custom, ...S.custom }; S.learn = { ...o.learn, ...S.learn }; S.fac = { ...o.fac, ...S.fac }; S.exn = { ...o.exn, ...S.exn }; S.bwl = by(o.bwl || [], S.bwl, 'day').sort((a, b) => a.at - b.at); if (S.bwl.length) { const l = S.bwl.at(-1); S.bw = { v: l.v, u: l.u }; } S.name ||= o.name || '';
   const f = o.set?.fav || []; S.set.fav = [...new Set([...f, ...S.set.fav])]; S.set.col = { ...o.set?.col, ...S.set.col }; for (const k of ['sex', 'birth', 'h', 'hr', 'exp']) S.set[k] ||= o.set?.[k] || S.set[k]; for (const k of ['aim', 'avoid', 'no', 'hide']) if (!S.set[k].length) S.set[k] = o.set?.[k] || []; fix();
 }
-function takeBackup(o, r) { const W = S.W, on = S.set.cloud; S = o; S.W = W || null; S.edit = S.rec = null; fix(); S.set.cloud = on; seen(r, o.hist.length); cloud.sum = sumOf(backupText()); }
+function takeBackup(o, r) { const W = S.W, on = S.set.cloud, rv = S.rv; S = o; S.rv = rv; S.W = W || null; S.edit = S.rec = null; fix(); S.set.cloud = on; seen(r, o.hist.length); cloud.sum = sumOf(backupText()); }
 const seen = (r, n) => { cloud.rev = r.rev; cloud.at = r.at || Date.now(); cloud.n = n; cloud.found = 0; };
 let cloudT; const cloudSoon = (ms = 3000) => { if (!S?.set.cloud || !cloud.email || cloud.found || !bridge()) return; clearTimeout(cloudT); cloudT = setTimeout(async () => { if (cloud.state) return cloudSoon(); if (!dirty()) return; const was = cloud.at + (cloud.bad || ''); try { await cloudSave(false, true); } catch (e) { cloud.bad = CERR[e.message] || '備份沒有成功'; if (e.message !== 'offline') cloudFail(e); } if (cloud.found || ui.nav.at(-1)?.k === 'acct' && was !== cloud.at + (cloud.bad || '')) render(); }, ms); };
 document.addEventListener('visibilitychange', () => { if (S) cloudSoon(document.visibilityState === 'hidden' ? 0 : 1500); }); window.addEventListener('online', () => cloudSoon(500));
@@ -634,6 +660,7 @@ const SHEETS = {
     return box('計算槓片', `<div class="ln"><label>總重量 ${S.unit}<input id="plv" data-c="plv" inputmode="decimal" value="${v}"></label><label>槓的重量 ${S.unit}${sel('plb', 'plb', B.map(x => [x, x || '沒有槓']), bar, '槓的重量')}</label></div><div class="two" style="margin:4px 0 16px">${btn('plv:' + -inc(), '−' + inc(), 'pill sm')}${btn('plv:' + inc(), '+' + inc(), 'pill sm')}</div>
     <p class="sub">每邊由內到外</p><div class="pls" role="img" aria-label="每邊 ${out.join('、') || '不放槓片'}">${out.map(p => `<i style="height:${44 + 60 * p / P[0]}px">${p}</i>`).join('') || `<p>${v < bar ? '比槓還輕。' : '不用放槓片。'}</p>`}</div>${v > bar && Math.abs(got - v) > .01 ? `<p class="sub">現有槓片湊不到 ${v}，最接近的較輕重量是 ${got} ${S.unit}。</p>` : ''}<p class="sub" style="margin-top:10px">以常見槓片計算：${P.join('、')} ${S.unit}。</p>`); },
   cloud: () => box('雲端已經有備份', `<p style="margin-bottom:16px">${cloud.found > 1 ? `備份時間：${when(cloud.found)}。` : ''}這支手機有 ${S.hist.length} 次訓練。</p>${btn('gmerge', '合併兩邊的紀錄', 'pill w full')}<p class="sub" style="margin:6px 4px 14px">兩邊的訓練、範本和自定動作都會保留。</p>${btn('gload', '只用雲端的備份', 'pill full')}<p class="sub" style="margin:6px 4px 14px">這支手機目前的資料會被取代。</p>${btn('gforce', '只用這支手機的資料', 'pill full')}<p class="sub" style="margin:6px 4px 14px">今天的雲端備份會被取代，前幾天的仍會保留。</p>${btn('close', '稍後再決定', 'txt full')}`),
+  slist: () => box('手機上的每日副本', `<p class="sub" style="margin-bottom:8px">每天自動留一份，保留最近 7 天。刪除 App 後會一起消失。</p>${(ui.sheet.L || []).map(f => btn('sload:' + f.id, `<span class="g"><b>${when(f.at)}</b></span>${ic('next')}`, 'li')).join('') || '<p>還沒有副本，明天起會出現。</p>'}`),
   glist: () => box('選擇備份', `${(ui.sheet.L || []).map(f => btn('gload:' + f.id, `<span class="g"><b>${when(f.at)}</b>${f.size ? `<br><span class="sub">${Math.max(1, Math.round(f.size / 1024)).toLocaleString()} KB</span>` : ''}</span>${ic('next')}`, 'li')).join('') || '<p>雲端找不到備份。</p>'}<p class="sub" style="margin-top:14px">如果曾經在 Google 帳號移除這個 App，它可能看不到以前的備份。檔案仍在雲端硬碟時，可以先下載，再從設定的「匯入健身記錄數據」還原。</p>`),
   score: () => { const x = score(); return box('本週分數', `<p class="n big">${x.t} <span class="sub">/ 100</span></p><div class="li"><span class="g">達到每週目標<br><span class="sub">${x.v} / ${goalTxt(x.g)}</span></span><b class="n">${Math.round(60 * Math.min(1, x.v / x.g.n))} / 60</b></div><div class="li"><span class="g">練到的部位<br><span class="sub">${x.k} / 6 大部位</span></span><b class="n">${Math.round(40 * x.k / 6)} / 40</b></div><p class="sub" style="margin:12px 0">這是這個 App 自己訂的算法。</p>${btn('go:wkg', '修改每週目標', 'pill full')}`); },
   newex: () => { const f = ui.sheet; return box(f.id ? '編輯自定健身運動' : '新增自定健身運動', `<div class="ln"><label>名稱<input id="cn" data-f="n" maxlength="40" value="${esc(f.n)}"></label></div><div class="ln"><label>英文名稱（可不填）<input id="cen" data-f="en" maxlength="40" value="${esc(f.en)}"></label></div><div class="ln"><label>器材${sel('ceq', 'nx:eq', [...EQ().filter(x => x !== '有氧器材'), '自訂'].map(x => [x, x]), f.eq, '器材')}</label><label>記錄方式${sel('ctm', 'nx:tm', [['r', '次數'], ['d', '時間長度']], f.tm, '記錄方式')}</label></div><p class="lb" style="margin:12px 0 6px">主要部位</p><div class="wrap">${Object.entries(MUSCLES).map(([k, v]) => btn('nxm:p:' + k, v, `pill sm ${f.p.includes(k) ? 'w' : ''}`, `aria-pressed="${f.p.includes(k)}"`)).join('')}</div><p class="lb" style="margin:16px 0 6px">次要部位（可不選）</p><div class="wrap">${Object.entries(MUSCLES).filter(([k]) => !f.p.includes(k)).map(([k, v]) => btn('nxm:s:' + k, v, `pill sm ${f.s.includes(k) ? 'w' : ''}`, `aria-pressed="${f.s.includes(k)}"`)).join('')}</div>${btn('savex', f.id ? '儲存' : f.to ? '新增並選用' : '新增', 'pill w full', 'style="margin-top:18px"')}`); },
@@ -680,7 +707,7 @@ function render() {
   const y = same && old ? old.scrollTop : ui.back ? ui.pos[vk] || 0 : 0, os = sheetEl.querySelector('.sh'), keep = os && sheetEl.dataset.t === ui.sheet?.t0, sy = keep ? os.scrollTop : 0, cx = keep ? sheetEl.querySelector('.chips')?.scrollLeft : 0;
   const ae = document.activeElement, fid = ae?.id, fa = ae?.dataset?.a;
   FX.off = S.set.calm; const pl = where(), kind = same || !old ? null : moveKind(was, pl), hs = same ? [...app.querySelectorAll('.hs')].map(e => e.scrollLeft) : [], fx = FX.before(kind);
-  app.innerHTML = VIEWS[view]() + dock(view); ui.say = false; app.querySelectorAll('.hs').forEach((e, i) => { if (hs[i]) e.scrollLeft = hs[i]; });
+  memos = new Map(); let html; try { html = VIEWS[view]() + dock(view); } finally { memos = null; } app.innerHTML = html; ui.say = false; app.querySelectorAll('.hs').forEach((e, i) => { if (hs[i]) e.scrollLeft = hs[i]; });
   const now = app.querySelector('.scr'); now.scrollTop = y; now.py = y; if (!same) app.classList.remove('small', 'down'); else app.classList.toggle('down', y > 40);
   now.addEventListener('scroll', () => onScroll(now), { passive: true });
   const car = document.getElementById('car'); if (car) { car.scrollLeft = ui.g * car.clientWidth; car.addEventListener('scroll', () => { const n = Math.round(car.scrollLeft / car.clientWidth); if (n === ui.g) return; ui.g = n; [...document.getElementById('dots').children].forEach((d, i) => d.classList.toggle('on', i === n)); now.style.setProperty('--glow', recovered(gauges()[n][1])[2]); }, { passive: true }); }
@@ -689,7 +716,7 @@ function render() {
   const back = fid ? document.getElementById(fid) : fa ? [...document.querySelectorAll('#phone [data-a]')].find(e => e.dataset.a === fa) : null;
   if (back) back.focus({ preventScroll: true }); else if (ns && !os) ns.querySelector('button').focus({ preventScroll: true });
   if (view === 'cal' && !same && !ui.back) { const m = document.getElementById('mnow'); if (m) now.scrollTop = now.py = m.offsetTop - app.querySelector('.hd').offsetHeight - 8; }
-  ui.back = false; lastView = vk; awake(); drawRests(); drawHr(); drawBars(); drawRadar(); drawLine(); FX.after(fx, { r: pl.r || was?.r }); FX.sheet1(); was = pl; if (save()) full = false; else if (!full) { full = true; open('full'); render(); } cloudSoon();
+  ui.back = false; lastView = vk; awake(); drawRests(); drawHr(); drawBars(); drawRadar(); drawLine(); FX.after(fx, { r: pl.r || was?.r }); FX.sheet1(); was = pl; saveSoon(); cloudSoon();
 }
 // A typed field re-renders after the tap that closed it, so that tap is not lost.
 let pend, down = false; const later = () => { clearTimeout(pend); pend = setTimeout(() => down ? later() : render(), 40); };
@@ -772,8 +799,11 @@ const A = {
   gn(d) { const g = goalFor(weekStart(Date.now())); setGoal(g.by === 'min' ? clamp(g.n + d * 30, 30, 900) : clamp(g.n + +d, 1, 7), g.by); }, num1(k, d) { const s = S.set; if (k === 'sets') s.sets = clamp(s.sets + +d, 1, 10); else s.rest = clamp(s.rest + d * 15, 0, 600); },
   usegym(id) { S.set.gym = id; }, gyme(id) { go('gyme', id); }, newgym() { const id = uid(); S.set.gyms.push({ id, name: '新的健身房', off: [] }); go('gyme', id); }, eq(id, q) { const L = S.set.gyms.find(g => g.id === id).off, i = L.indexOf(q); i < 0 ? L.push(q) : L.splice(i, 1); },
   delgym(id) { S.set.gyms = S.set.gyms.filter(g => g.id !== id); if (S.set.gym === id) S.set.gym = S.set.gyms[0].id; A.back(); },
-  pasteok() { const t = document.getElementById('pst').value.trim(); if (!t) { toast('先貼上內容'); return false; } importText(t); return false; }, outjson() { ui.outF = 'json'; go('out'); }, outfile() { saveFile(...outData()); return false; }, outcopy() { copy(outData()[1], '已複製，可以貼到備忘錄保存'); return false; },
-  impok() { const r = ui.imp; ui.imp = null; ui.sheet = null; if (r.json) { if (r.rev) { const c = cloud.rev; takeBackup(r.json, r); if (r.old) { cloud.rev = c || r.rev; cloud.sum = ''; } keepCloud(); } else { S = r.json; S.W ||= null; S.edit = S.rec = null; fix(); } ui = { ...UI0, open: {}, nav: [], pos: {}, over: [] }; toast('已還原備份'); return; } Object.assign(S.custom, r.made); S.hist = [...S.hist, ...r.L].sort((a, b) => a.at - b.at); toast(save() ? `已匯入 ${r.L.length} 次訓練` : '儲存空間不足，重新開啟後可能會消失'); },
+  slist() { sAsk('list').then(r => { open('slist', { L: r.files || [] }); render(); }).catch(() => { toast('讀不到副本'); }); return false; }, sload(id) { sAsk('load', { id }).then(r => { ui.imp = { json: readBackup(r.text) }; open('imp'); render(); }).catch(() => { toast('這份副本讀不出來'); }); return false; },
+  fps() {
+    ui.fps = { run: true }; setTimeout(() => { const T = []; let l = 0; const f = t => { if (l) T.push(t - l); l = t; if (T.reduce((a, x) => a + x, 0) < 2500) requestAnimationFrame(f); else { const m = [...T].sort((a, x) => a - x)[T.length >> 1]; ui.fps = { hz: Math.round(1000 / m), max: Math.round(Math.max(...T)), drop: T.reduce((a, x) => a + Math.max(0, Math.round(x / m) - 1), 0) }; render(); } }; requestAnimationFrame(f); }, 500);
+  }, pasteok() { const t = document.getElementById('pst').value.trim(); if (!t) { toast('先貼上內容'); return false; } importText(t); return false; }, outjson() { ui.outF = 'json'; go('out'); }, outfile() { saveFile(...outData()); return false; }, outcopy() { copy(outData()[1], '已複製，可以貼到備忘錄保存'); return false; },
+  impok() { const r = ui.imp; ui.imp = null; ui.sheet = null; if (r.json) { if (r.rev) { const c = cloud.rev; takeBackup(r.json, r); if (r.old) { cloud.rev = c || r.rev; cloud.sum = ''; } keepCloud(); } else { const rv = S.rv; S = r.json; S.rv = rv; S.W ||= null; S.edit = S.rec = null; fix(); } ui = { ...UI0, open: {}, nav: [], pos: {}, over: [] }; toast('已還原備份'); return; } Object.assign(S.custom, r.made); S.hist = [...S.hist, ...r.L].sort((a, b) => a.at - b.at); toast(save() ? `已匯入 ${r.L.length} 次訓練` : '儲存空間不足，重新開啟後可能會消失'); },
   woedit(id) { edit0(id, 'info'); }, wosets(id) { edit0(id, 'sets'); }, recsets() { S.rec.b0 = clone(S.rec.blocks); S.rec.v = 'sets'; ui.open = {}; }, nopic() { S.rec.pic = null; }, recrpe(n) { S.rec.rpe = +n; },
   recx() { if (S.rec.was === recKey()) { A.recx2(); return; } open('confirm', { t: '放棄修改？', p: '這次的修改不會儲存。', yes: 'recx2', y: '放棄修改' }); }, recx2() { S.rec = null; ui.sheet = null; ui.back = true; },
   recok() { const e = S.rec, sets = recSets(); if (e.at + e.min * 6e4 > Date.now() + 6e4 && (e.fresh || JSON.stringify([e.at, e.min]) !== JSON.stringify((h => [h?.at, h?.min])(S.hist.find(x => x.id === e.id))))) return toast('結束時間不能在未來，請改開始時間或時間長度'); let h = S.hist.find(x => x.id === e.id); if (!sets.length) return toast(e.fresh ? '先加入做過的運動' : '至少要留一個動作'); const add = !h && e.fresh; if (add) { h = { id: e.id, tpl: null }; S.hist.push(h); go('wo', h.id); } if (h) { Object.assign(h, { at: e.at, day: ymd(new Date(e.at)), min: e.min, name: e.name.trim() || '未命名', desc: (e.desc || '').trim(), note: (e.note || '').trim(), pic: e.pic || null, rpe: e.rpe, kcal: kcal(e.min, e.rpe, toKg(S.bw)) }); if (e.sets0 !== JSON.stringify(sets)) h.sets = sets; if (add || h.hk || hk.q['w:' + h.id]) hWo(h); S.hist.sort((a, b) => a.at - b.at); } S.rec = null; ui.back = true; toast('已儲存'); },
@@ -831,7 +861,7 @@ const A = {
   hmenu(id) { open('hmenu', { id }); }, delh(id) { const h = S.hist.find(x => x.id === id); S.hist = S.hist.filter(x => x !== h); ui.sheet = null; if (ui.nav.at(-1)?.id === id) A.back(); const q = hk.q['w:' + id]; hWo(h, true); undo(`已刪除「${h.name}」`, () => { S.hist = [...S.hist, h].sort((a, b) => a.at - b.at); if (q) hk.q['w:' + id] = q; else delete hk.q['w:' + id]; keepHk(); toast('已復原'); }); },
   unit(u) { S.unit = u; }, forget(a, b) { delete S.learn[a][b]; }, resetlearn() { S.learn = {}; S.fac = {}; S.asked = {}; toast('已重設'); },
   wipe() { open('confirm', { t: '清空所有紀錄？', p: '範例和你記過的訓練、體重都會刪除。範本、自定動作、備註和設定會保留。', yes: 'wipe2', y: '清空' }); }, wipe2() { const old = { hist: S.hist, bwl: S.bwl, learn: S.learn, fac: S.fac, asked: S.asked }; Object.assign(S, { hist: [], bwl: [], learn: {}, fac: {}, asked: {} }); S.set.goals = S.set.goals.slice(-1); ui.sheet = null; undo('已清空紀錄', () => { if (S.hist.length) return toast('已有新的紀錄，無法復原'); Object.assign(S, old); toast('已復原'); }); },
-  reset() { open('confirm', site() ? { t: '清除這支手機的資料？', p: '這個瀏覽器裡的紀錄、範本和設定會全部刪除，無法復原。要保留的話，請先匯出備份。', yes: 'reset2', y: '清除' } : bridge() ? { t: '清除這支手機的資料？', p: '這支手機上的紀錄會全部刪除。雲端備份和 Apple 健康裡的資料會保留，並且會登出。', yes: 'reset2', y: '清除' } : { t: '還原範例資料？', p: '你在原型裡做的修改會清掉。', yes: 'reset2', y: '還原' }); }, reset2() { clearTimeout(hT); hk = HK0(); keepHk(); if (bridge()) { clearTimeout(cloudT); cloudAsk('signOut').catch(() => { }); cloud = { email: '', rev: '', at: 0, sum: '', n: 0, state: '' }; keepCloud(); } S = fresh(); ui = { ...UI0, open: {}, nav: [], pos: {}, over: [] }; fix(); },
+  reset() { open('confirm', site() ? { t: '清除這支手機的資料？', p: '這個瀏覽器裡的紀錄、範本和設定會全部刪除，無法復原。要保留的話，請先匯出備份。', yes: 'reset2', y: '清除' } : bridge() ? { t: '清除這支手機的資料？', p: '這支手機上的紀錄會全部刪除。雲端備份和 Apple 健康裡的資料會保留，並且會登出。', yes: 'reset2', y: '清除' } : { t: '還原範例資料？', p: '你在原型裡做的修改會清掉。', yes: 'reset2', y: '還原' }); }, reset2() { const rv = S.rv; if (real() && sbridge()) sAsk('clear').catch(() => { }); clearTimeout(hT); hk = HK0(); keepHk(); if (bridge()) { clearTimeout(cloudT); cloudAsk('signOut').catch(() => { }); cloud = { email: '', rev: '', at: 0, sum: '', n: 0, state: '' }; keepCloud(); } S = fresh(); S.rv = rv; ui = { ...UI0, open: {}, nav: [], pos: {}, over: [] }; fix(); },
   jump(k) {
     ui.sheet = null; S.edit = null; S.rec = null; ui.nav = []; ui.over = []; if (k === 'ex') { ui.tab = 'trend'; over('ex', 'bench'); return; } if (k === 'set' || k === 'fit') { ui.tab = 'me'; go(k); return; } if (k === 'cal' || k === 'tpls') { ui.tab = 'me'; go(k); return; } if (k === 'wo') { ui.tab = 'home'; if (S.hist.length) go('wo', S.hist.at(-1).id); return; } if (['gym', 'home', 'trend', 'me'].includes(k)) { ui.tab = k; return; } if (k === 'coach') { ui.tab = 'gym'; open('coach'); return; }
     const t = S.tpls.find(t => t.name === '推日') || S.tpls[0]; if (k === 'edit') { if (t) A.edit(t.id); return; } if (!S.W) { if (!t?.blocks.length) return toast('先建立一份範本'); begin(t.name, t.id, t.blocks); } ui.tab = 'work';
@@ -924,6 +954,12 @@ function fix() {
   S.custom ||= {}; S.learn ||= {}; S.fac ||= {}; S.asked ||= {}; S.exn ||= {}; S.bwl ||= []; S.bw ||= { v: 70, u: 'kg' }; S.unit ||= 'kg';
   for (const x of [S.edit, S.W, ...S.tpls]) for (const b of x?.blocks || []) b.ov ||= {};
 }
+// The second copy is used when it is newer than what the web view still has, for example after its storage was cleared.
+async function start(d) {
+  if (sbridge() && !d?.S) { let cur = null; try { cur = JSON.parse(localStorage.getItem(KEY)); } catch { } const ok = cur?.tpls && cur?.hist;
+    try { const r = await Promise.race([sAsk('get', { rev: ok ? cur.rv || 0 : -1 }), new Promise((_, no) => setTimeout(no, 2500, Error('slow')))]); if (r?.ok && r.text) { const o = JSON.parse(r.text); if (o.tpls && o.hist) { try { localStorage.setItem(KEY, r.text); } catch { } d = { S: o, ui: o.W ? { tab: 'work' } : {}, back: !ok }; } } } catch { } }
+  boot(d); if (d?.back && S.hist.length) toast(`已從手機的副本找回 ${S.hist.length} 次訓練`);
+}
 function boot(d) {
   if (d?.S) { S = d.S; ui = { ...UI0, nav: [], pos: {}, over: [], ...d.ui }; } else { try { S = JSON.parse(localStorage.getItem(KEY)); } catch { } if (S?.W) ui.tab = 'work'; }
   if (!S?.tpls || !S.hist) S = fresh(); fix(); if (S.rec && S.rec.min == null) S.rec.min = S.hist.find(h => h.id === S.rec.id)?.min || 60;
@@ -931,9 +967,9 @@ function boot(d) {
   render(); if (ui.tab === 'work') showCur(); if (hOn()) hSoon(1500);
 }
 // Another tab saved: take its data, so this one cannot overwrite it with an older copy.
-window.addEventListener('storage', e => { if (e.key !== KEY || !e.newValue || !document.hidden) return; try { const n = JSON.parse(e.newValue); if (!n.hist || !n.tpls) return; S = n; fix(); ui.sheet = null; if (S.W) S.W.blocks.forEach(b => b.done ||= {}); render(); } catch { } });
+window.addEventListener('storage', e => { if (e.key !== KEY || !e.newValue || !document.hidden) return; try { const n = JSON.parse(e.newValue); if (!n.hist || !n.tpls) return; clearTimeout(saveT); saveT = null; S = n; fix(); ui.sheet = null; if (S.W) S.W.blocks.forEach(b => b.done ||= {}); render(); } catch { } });
 try { navigator.storage?.persist?.()?.catch?.(() => { }); } catch { }
 const hot = window.claude?.hot;
 hot?.snapshot(() => ({ S, ui }));
-hot?.ready ? hot.ready(boot) : boot(hot?.data);
+hot?.ready ? hot.ready(start) : start(hot?.data);
 }

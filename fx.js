@@ -2,7 +2,9 @@
 // Every animation starts at what is on screen now, so a new tap can interrupt a running one.
 window.FX = (() => {
   const OUT = 'cubic-bezier(.22,1,.36,1)', reduce = matchMedia('(prefers-reduced-motion:reduce)');
-  const SPRING = (() => { const z = .78, w = 11, d = w * Math.sqrt(1 - z * z), p = []; for (let i = 0; i <= 28; i++) { const t = i / 28; p.push((1 - Math.exp(-z * w * t) * (Math.cos(d * t) + z * w / d * Math.sin(d * t))).toFixed(3)); } p[28] = 1; const s = `linear(${p.join()})`; return CSS.supports('transition-timing-function', s) ? s : OUT; })();
+  // Bezier curves only: with these the phone runs the animation on its own, at the full rate of the screen, even while a page is
+  // being rebuilt. linear() springs, and anything that moves left, width, height or clip-path, would run in the page instead.
+  const SPRING = 'cubic-bezier(.3,1.3,.45,1)', PAGE = 'cubic-bezier(.32,.72,0,1)';
   document.documentElement.style.setProperty('--spring', SPRING);
   const phone = document.getElementById('phone'), app = document.getElementById('app'), sheet = document.getElementById('sheet');
   const fx = { off: false, del: null }, calm = () => fx.off || reduce.matches;
@@ -16,7 +18,7 @@ window.FX = (() => {
   const MOVE = '.ex[id],.xr[data-k],.rowc[data-a],.hc[data-a],.tr[data-sw]', GROW = '.ex[id],.xr[data-k]', GROUP = '.tabs,.seg,.pk,.chips';
   const groups = () => $$(GROUP).concat($$(GROUP, sheet)).map(el => { const b = [...el.querySelectorAll('button')], i = b.findIndex(x => x.matches('[aria-current],[aria-pressed=true]')); return { el, b, i, k: el.className.split(' ')[0] + (b[0]?.dataset.a || '').replace(/:[^:]*$/, '') }; });
   const nums = () => $$('.scr .n').concat($$('.n', sheet)).filter(e => !e.id.match(/^(elapsed|cd|mt)$/) && !e.closest('.rt,.pt,.tb,.zn') && !/:/.test(e.textContent) && /\d/.test(e.textContent));
-  const icons = () => { const m = new Map(); for (const b of $$('[data-a]')) { const s = b.querySelectorAll('svg.i'); s.forEach((x, i) => m.set(b.dataset.a + '#' + i, [x, x.dataset.now || x.innerHTML, b.classList.contains('on')])); } return m; };
+  const icons = () => { const m = new Map(); for (const b of $$('.rb[data-a],.cv[data-a],.tick,.nm,.find')) { const s = b.querySelectorAll('svg.i'); s.forEach((x, i) => m.set(b.dataset.a + '#' + i, [x, x.dataset.now || x.innerHTML, b.classList.contains('on')])); } return m; };
 
   let ghost = null, run = null, press = null, src = null;
   const kill = () => { ghost?.remove(); ghost = null; };
@@ -24,7 +26,7 @@ window.FX = (() => {
   fx.before = kind => {
     if (calm()) { kill(); run = null; return null; }
     const scr = app.querySelector('.scr'); if (!scr) return null;
-    const s = { kind, rect: new Map(), h: new Map(), grp: new Map(), num: nums().map(e => e.textContent), ico: icons(), x: at(scr), gx: ghost?.scr ? at(ghost.scr) : null, press: press && getComputedStyle(press.el).scale };
+    const s = { kind, rect: new Map(), h: new Map(), grp: new Map(), num: nums().map(e => e.textContent), ico: icons(), sw: new Map($$('[role=switch]').map(e => [e.dataset.a, e.ariaChecked ?? e.getAttribute('aria-checked')])), x: at(scr), gx: ghost?.scr ? at(ghost.scr) : null, press: press && getComputedStyle(press.el).scale };
     if (run && !kind) s.left = run.playState === 'running' ? run.effect.getTiming().duration - run.currentTime : 0;
     for (const el of $$(MOVE)) {
       let k = key(el); const r = el.getBoundingClientRect(); if (r.bottom < -600 || r.top > innerHeight + 600) continue;
@@ -50,30 +52,32 @@ window.FX = (() => {
       scr.classList.add('solid'); g.scr.classList.add('solid');
       if (k === 'push' || k === 'pop') {
         const p = k === 'push', from = s.gx ? s.gx[0] : p ? W : -W * .28;
-        go(g.scr, [{ transform: `translateX(${s.x[0]}px)`, filter: 'brightness(1)' }, { transform: `translateX(${p ? -W * .28 : W}px)`, filter: p ? 'brightness(.6)' : 'brightness(1)' }], 420, OUT, { fill: 'forwards' }); end(go(scr, [{ transform: `translateX(${p ? W : from}px)` }, { transform: 'none' }], 420)); hd.forEach(e => go(e, [{ opacity: 0 }, { opacity: 1 }], 240));
+        go(g.scr, [{ transform: `translateX(${s.x[0]}px)`, opacity: 1 }, { transform: `translateX(${p ? -W * .28 : W}px)`, opacity: p ? .5 : 1 }], 520, PAGE, { fill: 'forwards' }); end(go(scr, [{ transform: `translateX(${p ? W : from}px)`, opacity: p ? 1 : .5 }, { transform: 'none', opacity: 1 }], 520, PAGE)); hd.forEach(e => go(e, [{ opacity: 0 }, { opacity: 1 }], 320, 'ease'));
       } else if (k === 'up' || k === 'down') {
-        if (k === 'up') { const y = `translateY(${H}px)`; end(go(scr, [{ transform: y }, { transform: 'none' }], 460)); hd.concat($$('.rs')).forEach(e => go(e, [{ transform: y }, { transform: 'none' }], 460)); }
-        else { const kf = [{ transform: `translateY(${s.x[1]}px)` }, { transform: `translateY(${H}px)` }]; g.querySelectorAll('.hd,.fab,.rs').forEach(e => go(e, kf, 380, OUT, { fill: 'forwards' })); end(go(g.scr, kf, 380, OUT, { fill: 'forwards' })); }
+        if (k === 'up') { const y = `translateY(${H}px)`; end(go(scr, [{ transform: y }, { transform: 'none' }], 560, PAGE)); hd.concat($$('.rs')).forEach(e => go(e, [{ transform: y }, { transform: 'none' }], 560, PAGE)); }
+        else { const kf = [{ transform: `translateY(${s.x[1]}px)` }, { transform: `translateY(${H}px)` }]; g.querySelectorAll('.hd,.fab,.rs').forEach(e => go(e, kf, 460, PAGE, { fill: 'forwards' })); end(go(g.scr, kf, 460, PAGE, { fill: 'forwards' })); }
       } else if (k === 'grow' || k === 'shrink') {
-        const r = o.r || [H / 3, 20, H / 3, 20], c = `inset(${r.map(v => Math.max(0, v) + 'px').join(' ')} round 26px)`, a = [{ clipPath: c, opacity: .3 }, { opacity: 1, offset: .3 }, { clipPath: 'inset(0px 0px 0px 0px round 0px)', opacity: 1 }];
-        if (k === 'grow') { end(go(scr, a, 440)); hd.forEach(e => go(e, [{ opacity: 0 }, { opacity: 1 }], 300, 'ease', { delay: 120, fill: 'backwards' })); } else end(go(g.scr, [{ clipPath: 'inset(0px 0px 0px 0px round 0px)', opacity: 1 }, { opacity: 1, offset: .6 }, { clipPath: c, opacity: 0 }], 380, OUT, { fill: 'forwards' }));
+        const r = o.r || [H / 3, 20, H / 3, 20], cx = (r[3] + W - r[1]) / 2, cy = (r[0] + H - r[2]) / 2, z = [{ transform: 'scale(.86)', opacity: 0 }, { opacity: 1, offset: .45 }, { transform: 'none', opacity: 1 }];
+        const el = k === 'grow' ? scr : g.scr; el.style.transformOrigin = `${cx}px ${cy}px`;
+        if (k === 'grow') { end(go(scr, z, 460, PAGE)); hd.forEach(e => go(e, [{ opacity: 0 }, { opacity: 1 }], 300, 'ease', { delay: 120, fill: 'backwards' })); } else end(go(g.scr, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.86)', opacity: 0 }], 320, PAGE, { fill: 'forwards' }));
       } else {
-        const d = k === 'right' ? 1 : k === 'left' ? -1 : 0, cur = s.x[0]; go(g.scr, [{ transform: `translateX(${cur}px)`, opacity: 1 }, { transform: `translateX(${-d * W * .3}px)`, opacity: 0 }], 300, OUT, { fill: 'forwards' }); end(go(scr, [{ transform: `translateX(${d * W * .45}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], 380)); go(app.querySelector('.hd'), [{ opacity: 0 }, { opacity: 1 }], 240);
+        const d = k === 'right' ? 1 : k === 'left' ? -1 : 0, cur = s.x[0]; go(g.scr, [{ transform: `translateX(${cur}px)`, opacity: 1 }, { transform: `translateX(${-d * W * .3}px)`, opacity: 0 }], 260, 'ease-out', { fill: 'forwards' }); end(go(scr, [{ transform: `translateX(${d * W * .3}px)`, opacity: 0 }, { opacity: 1, offset: .5 }, { transform: 'none', opacity: 1 }], 480, PAGE)); go(app.querySelector('.hd'), [{ opacity: 0 }, { opacity: 1 }], 320, 'ease');
       }
     } else if (s.left > 20) { run = go(scr, [{ transform: `translate(${s.x[0]}px,${s.x[1]}px)` }, { transform: 'none' }], s.left); if (ghost) run.finished.then(kill, () => { }); }
 
     // tab indicators slide; panes follow their direction
-    for (const x of groups()) { const was = s.grp.get(x.k), i = x.el.querySelector('.ind'); if (!was || !i) continue; const l = i.offsetLeft, w = i.offsetWidth; if (was.r && (Math.abs(was.r[0] - l) > 1 || Math.abs(was.r[1] - w) > 1)) go(i, [{ left: was.r[0] + 'px', width: was.r[1] + 'px' }, { left: l + 'px', width: w + 'px' }], 460, SPRING);
-      if (was.i !== x.i && !k) { const p = app.querySelector(`[data-pane="${(x.b[0].dataset.a || '').split(':')[0]}"]`); if (p) go(p, [{ transform: `translateX(${x.i > was.i ? 44 : -44}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], 380); } }
+    for (const x of groups()) { const was = s.grp.get(x.k), i = x.el.querySelector('.ind'); if (!was || !i) continue; const l = i.offsetLeft, w = i.offsetWidth; if (was.r && (Math.abs(was.r[0] - l) > 1 || Math.abs(was.r[1] - w) > 1)) go(i, [{ transform: `translateX(${was.r[0] - l}px) scaleX(${was.r[1] / w})` }, { transform: 'none' }], 480, SPRING);
+      if (was.i !== x.i && !k) { const p = app.querySelector(`[data-pane="${(x.b[0].dataset.a || '').split(':')[0]}"]`); if (p) go(p, [{ transform: `translateX(${x.i > was.i ? 44 : -44}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], 460, PAGE); } }
 
     if (!k) {   // cards grow, then whatever still sits elsewhere glides over
-      for (const el of $$(GROW)) { const h = s.h.get(key(el)), n = el.offsetHeight; if (h != null && Math.abs(h - n) > 2) { go(el, [{ height: h + 'px', overflow: 'hidden' }, { height: n + 'px', overflow: 'hidden' }], 400); if (n > h) el.querySelectorAll('.rt,.tb,.foot').forEach(e => { if (!s.rect.has(key(el) + '|in')) go(e, [{ opacity: h < 120 ? 0 : 1 }, { opacity: 1 }], 300); }); } }
+      for (const el of $$(GROW)) { const h = s.h.get(key(el)), n = el.offsetHeight; if (h == null || Math.abs(h - n) <= 2) continue; if (n > h) el.querySelectorAll('.rt,.tb,.foot,.nt').forEach(e => { if (h < 130) go(e, [{ opacity: 0, transform: 'translateY(-14px)' }, { opacity: 1, transform: 'none' }], 420, PAGE); }); else { const t = document.createElement('i'); t.className = 'tail'; t.style.height = h - n + 40 + 'px'; el.append(t); go(t, [{ transform: 'none' }, { transform: `scaleY(${40 / (h - n + 40)})` }], 460, PAGE).finished.then(() => t.remove(), () => { }); } }
       const L = $$(MOVE).map(el => { const r = el.getBoundingClientRect(), was = s.rect.get(key(el)); return { el, was, r, d: was ? [was.left - r.left, was.top - r.top] : null }; }), D = new Map(L.map(x => [x.el, x.d]));
       for (const x of L) {
         if (x.r.bottom < 0 || x.r.top > H + 80) continue; const p = x.el.parentElement.closest('.ex'), pd = p && D.get(p);
-        if (x.d) { const dx = x.d[0] - (pd?.[0] || 0), dy = x.d[1] - (pd?.[1] || 0); if (Math.abs(dx) + Math.abs(dy) > 1.5) go(x.el, [{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], 460, SPRING); }
+        if (x.d) { const dx = x.d[0] - (pd?.[0] || 0), dy = x.d[1] - (pd?.[1] || 0); if (Math.abs(dx) + Math.abs(dy) > 1.5) go(x.el, [{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], 460, PAGE); }
         else if (!p || s.rect.has(p.id)) go(x.el, [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], 320);
       }
+      for (const e of $$('[role=switch]')) { const a = s.sw.get(e.dataset.a), b = e.getAttribute('aria-checked'); if (a && a !== b) e.querySelector('.tgl')?.animate([{ transform: `translateX(${a === 'true' ? 20 : 0}px)` }, { transform: `translateX(${b === 'true' ? 20 : 0}px)` }], { duration: 380, easing: SPRING, pseudoElement: '::after' }); }
       const N = nums(); N.forEach((e, i) => { const t = s.num[i]; if (t != null && t !== e.textContent && t.replace(/[\d.,]+/g, '') === e.textContent.replace(/[\d.,]+/g, '')) count(e, t); });
       for (const [q, [svg, html, on]] of icons()) { const old = s.ico.get(q); if (!old) continue; if (old[1] !== html) morph(svg, old[1], html); else if (on && !old[2]) { go(svg, [{ transform: 'scale(.4)' }, { transform: 'none' }], 460, SPRING); const p = svg.querySelector('path'); go(p, [{ strokeDasharray: '30', strokeDashoffset: '30' }, { strokeDasharray: '30', strokeDashoffset: '0' }], 260); } }
     } else {
@@ -111,22 +115,21 @@ window.FX = (() => {
   fx.sheet0 = (was, now) => {
     const el = sheet.querySelector('.sh'); fx.sh = { y: el ? at(el)[1] : 0, open: !!el, same: was === now, back: sg ? +getComputedStyle(sg).opacity : null, gy: sg?.el ? at(sg.el)[1] : null }; sg?.remove(); sg = null; if (calm() || !el || now) return;
     const top = el.scrollTop; sg = document.createElement('div'); sg.className = 'ghost1' + (el.matches('.popm') ? ' pm' : ''); sg.inert = true; sg.setAttribute('aria-hidden', 'true'); sg.append(el); sg.el = el; el.querySelectorAll('[id]').forEach(e => e.removeAttribute('id')); phone.append(sg); el.scrollTop = top;
-    const g = sg, a = el.matches('.popm') ? go(el, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.3)', opacity: 0 }], 220) : go(el, [{ transform: `translateY(${fx.sh.y}px)` }, { transform: `translateY(${el.offsetHeight}px)` }], 320, OUT, { fill: 'forwards' }); go(g, [{ opacity: 1 }, { opacity: 0 }], 300, 'ease', { fill: 'forwards' }); a.finished.then(() => { g.remove(); if (sg === g) sg = null; }, () => { });
+    const g = sg, a = el.matches('.popm') ? go(el, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.3)', opacity: 0 }], 220) : go(el, [{ transform: `translateY(${fx.sh.y}px)` }, { transform: `translateY(${el.offsetHeight}px)` }], 420, PAGE, { fill: 'forwards' }); go(g, [{ opacity: 1 }, { opacity: 0 }], 300, 'ease', { fill: 'forwards' }); a.finished.then(() => { g.remove(); if (sg === g) sg = null; }, () => { });
   };
-  fx.sheet1 = () => { const el = sheet.querySelector('.sh'), s = fx.sh; if (!el || !s || s.same || calm()) return; if (el.matches('.popm')) go(el, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }], 420, SPRING); else go(el, [{ transform: `translateY(${s.gy ?? (s.open ? 40 : el.offsetHeight)}px)`, opacity: s.open ? .4 : 1 }, { transform: 'none', opacity: 1 }], 420); if (!s.open) go(sheet, [{ backgroundColor: 'transparent' }, {}], 260); };
+  fx.sheet1 = () => { const el = sheet.querySelector('.sh'), s = fx.sh; if (!el || !s || s.same || calm()) return; if (el.matches('.popm')) go(el, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }], 420, SPRING); else go(el, [{ transform: `translateY(${s.gy ?? (s.open ? 40 : el.offsetHeight)}px)`, opacity: s.open ? .4 : 1 }, { transform: 'none', opacity: 1 }], 520, PAGE); if (!s.open) sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease', pseudoElement: '::before' }); };
 
   /* the tab bar folds into one round button while scrolling down, and opens again */
   fx.fold = change => { const q = () => $$('.tabs button').map(b => b.getBoundingClientRect()), a = q(), was = app.classList.contains('small'); change(); const now = app.classList.contains('small'); if (was === now || calm() || !a.length) return; const b = q(), el = $$('.tabs button'), t = app.querySelector('.tabs');
-    if (now) el.forEach((e, i) => { if (b[i].width) go(e, [{ transform: `translateX(${a[i].left - b[i].left}px)` }, { transform: 'none' }], 460, SPRING); }); else { const i = el.findIndex(e => e.matches('[aria-current]')), o = a[i]; if (!o?.width) return; const r = t.getBoundingClientRect(); go(t, [{ clipPath: `inset(4px ${Math.max(0, r.right - o.right)}px 4px ${Math.max(0, o.left - r.left)}px round 32px)` }, { clipPath: 'inset(0px 0px 0px 0px round 32px)' }], 420); el.forEach((e, j) => go(e, j === i ? [{ transform: `translateX(${o.left - b[j].left}px)` }, { transform: 'none' }] : [{ opacity: 0 }, { opacity: 1 }], 420)); } };
+    if (now) el.forEach((e, i) => { if (b[i].width) go(e, [{ transform: `translateX(${a[i].left - b[i].left}px)` }, { transform: 'none' }], 460, SPRING); }); else { const i = el.findIndex(e => e.matches('[aria-current]')), o = a[i]; if (!o?.width) return; go(t, [{ transform: 'scale(.9)', opacity: .3 }, { transform: 'none', opacity: 1 }], 420, SPRING); el.forEach((e, j) => { if (j !== i) go(e, [{ opacity: 0 }, { opacity: 1 }], 320); }); } };
 
-  /* light and pull: follow the mouse, or the finger while it touches */
+  /* light and pull: follow the mouse */
   let lit = null, mag = null;
   const light = (t, x, y) => { const el = t?.closest?.('.card,.rowc,.ex,.xr,.pill,.tabs,.hc') || null; if (lit && lit !== el) lit.classList.remove('lit'); lit = el; if (!el) return; const r = el.getBoundingClientRect(); el.style.setProperty('--mx', x - r.left + 'px'); el.style.setProperty('--my', y - r.top + 'px'); el.classList.add('spot', 'lit'); };
   const pull = (t, x, y) => { const el = t?.closest?.('.pill,.rb,.tabs button,.stp button,.tick') || null; if (mag && mag !== el) mag.style.translate = ''; mag = el; if (!el || el.disabled) return; const r = el.getBoundingClientRect(), k = (v, s) => Math.max(-6, Math.min(6, v / s * 12)); el.style.translate = `${k(x - r.left - r.width / 2, r.width)}px ${k(y - r.top - r.height / 2, r.height)}px`; };
   const free = () => { light(null); pull(null); };
   phone.addEventListener('pointermove', e => { if (e.pointerType !== 'touch' && !calm()) { light(e.target, e.clientX, e.clientY); pull(e.target, e.clientX, e.clientY); } }); phone.addEventListener('pointerleave', free);
-  phone.addEventListener('pointerdown', e => { const b = e.target.closest?.('[data-a]'); press = b ? { el: b, a: b.dataset.a } : null; if (e.pointerType === 'touch' && !calm()) { light(e.target, e.clientX, e.clientY); pull(e.target, e.clientX, e.clientY); } });
-  phone.addEventListener('touchmove', e => { if (calm()) return; const t = e.touches[0]; if (lit) light(lit, t.clientX, t.clientY); if (mag) pull(mag, t.clientX, t.clientY); }, { passive: true }); for (const n of ['touchend', 'touchcancel']) phone.addEventListener(n, free, { passive: true });
+  phone.addEventListener('pointerdown', e => { const b = e.target.closest?.('[data-a]'); press = b ? { el: b, a: b.dataset.a } : null; });
 
   fx.go = go; fx.at = at; fx.calm = calm; fx.SPRING = SPRING; return fx;
 })();
